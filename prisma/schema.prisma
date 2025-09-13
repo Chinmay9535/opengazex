@@ -1,0 +1,858 @@
+// OpenGazeX Financial Transparency Platform Schema
+// Comprehensive database schema for educational finance tracking
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+generator json {
+  provider = "prisma-json-types-generator"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User Management
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String
+  password      String
+  role          UserRole
+  verified      Boolean   @default(false)
+  status        UserStatus @default(ACTIVE)
+  profileImage  String?
+  phone         String?
+  address       Json?
+  kycStatus     KYCStatus @default(PENDING)
+  kycDocuments  Json?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  lastLoginAt   DateTime?
+  
+  // Relationships
+  institution   Institution? @relation(fields: [institutionId], references: [id])
+  institutionId String?
+  
+  // Financial relationships
+  donations     Donation[] @relation("DonorDonations")
+  transactions  Transaction[]
+  auditLogs     AuditLog[]
+  notifications Notification[]
+  
+  // Authentication
+  sessions      Session[]
+  accounts      Account[]
+  
+  // New relationships for enhanced features
+  scholarshipApplications ScholarshipApplication[] @relation("StudentApplications")
+  applicationApprovals    ApplicationApproval[] @relation("ApplicationApprovals")
+  processedDisbursements  ApplicationDisbursement[] @relation("ProcessedDisbursements")
+  uploadedFiles           FileUpload[] @relation("UploadedFiles")
+  
+  @@map("users")
+}
+
+// NextAuth.js required models
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+  
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+  
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// Educational Institutions
+model Institution {
+  id                String           @id @default(cuid())
+  name              String
+  type              InstitutionType
+  code              String           @unique // Unique institution code
+  address           Json
+  contactInfo       Json
+  establishedYear   Int?
+  accreditation     Json?
+  bankDetails       Json             // Encrypted bank account info
+  status            InstitutionStatus @default(ACTIVE)
+  verificationStatus VerificationStatus @default(PENDING)
+  kycStatus         KYCStatus        @default(PENDING)
+  kycDocuments      Json?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  
+  // Relationships
+  users             User[]
+  departments       Department[]
+  funds             Fund[]
+  donations         Donation[]
+  transactions      Transaction[]
+  budgetAllocations BudgetAllocation[]
+  campaigns         Campaign[]
+  scholarshipApplications ScholarshipApplication[]
+  
+  @@map("institutions")
+}
+
+// Departments within institutions
+model Department {
+  id            String      @id @default(cuid())
+  name          String
+  code          String      // Department code (e.g., CSE, MECH)
+  description   String?
+  headName      String?
+  contactInfo   Json?
+  budgetLimit   Decimal?    @db.Decimal(15,2)
+  status        DepartmentStatus @default(ACTIVE)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  
+  // Relationships
+  institution   Institution @relation(fields: [institutionId], references: [id])
+  institutionId String
+  
+  funds         Fund[]
+  transactions  Transaction[]
+  budgetAllocations BudgetAllocation[]
+  campaigns     Campaign[]
+  scholarshipApplications ScholarshipApplication[]
+  
+  @@unique([institutionId, code])
+  @@map("departments")
+}
+
+// Fund Management
+model Fund {
+  id              String     @id @default(cuid())
+  name            String
+  description     String?
+  purpose         FundPurpose
+  targetAmount    Decimal    @db.Decimal(15,2)
+  raisedAmount    Decimal    @db.Decimal(15,2) @default(0)
+  remainingAmount Decimal    @db.Decimal(15,2)
+  startDate       DateTime
+  endDate         DateTime?
+  status          FundStatus @default(ACTIVE)
+  visibility      FundVisibility @default(PUBLIC)
+  metadata        Json?      // Additional fund information
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+  
+  // Relationships
+  institution     Institution @relation(fields: [institutionId], references: [id])
+  institutionId   String
+  department      Department? @relation(fields: [departmentId], references: [id])
+  departmentId    String?
+  
+  donations       Donation[]
+  transactions    Transaction[]
+  milestones      FundMilestone[]
+  campaigns       Campaign[]
+  
+  @@map("funds")
+}
+
+// Fund milestones for tracking progress
+model FundMilestone {
+  id            String    @id @default(cuid())
+  title         String
+  description   String?
+  targetAmount  Decimal   @db.Decimal(15,2)
+  achievedDate  DateTime?
+  status        MilestoneStatus @default(PENDING)
+  order         Int       // Sequence order
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  fund          Fund      @relation(fields: [fundId], references: [id])
+  fundId        String
+  
+  @@map("fund_milestones")
+}
+
+// Donations
+model Donation {
+  id              String        @id @default(cuid())
+  amount          Decimal       @db.Decimal(15,2)
+  currency        String        @default("INR")
+  paymentMethod   PaymentMethod
+  paymentDetails  Json          // Encrypted payment information
+  transactionId   String?       @unique // External transaction ID
+  upiId           String?       // UPI transaction ID
+  status          DonationStatus @default(PENDING)
+  message         String?       // Donor message
+  anonymous       Boolean       @default(false)
+  taxBenefit      Boolean       @default(true)
+  receiptNumber   String?       @unique
+  donatedAt       DateTime      @default(now())
+  processedAt     DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  
+  // Relationships
+  donor           User          @relation("DonorDonations", fields: [donorId], references: [id])
+  donorId         String
+  institution     Institution   @relation(fields: [institutionId], references: [id])
+  institutionId   String
+  fund            Fund?         @relation(fields: [fundId], references: [id])
+  fundId          String?
+  campaign        Campaign?     @relation(fields: [campaignId], references: [id])
+  campaignId      String?
+  
+  transactions    Transaction[]
+  
+  @@map("donations")
+}
+
+// Financial Transactions
+model Transaction {
+  id                String            @id @default(cuid())
+  type              TransactionType
+  amount            Decimal           @db.Decimal(15,2)
+  currency          String            @default("INR")
+  status            TransactionStatus @default(PENDING)
+  description       String
+  category          TransactionCategory
+  reference         String?           // External reference number
+  bankTransactionId String?           // Bank transaction ID
+  upiTransactionId  String?           // UPI transaction ID
+  fromAccount       Json?             // Source account details (encrypted)
+  toAccount         Json?             // Destination account details (encrypted)
+  approvalStatus    ApprovalStatus    @default(PENDING)
+  approvedBy        String?
+  approvedAt        DateTime?
+  metadata          Json?             // Additional transaction data
+  processedAt       DateTime?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  
+  // Relationships
+  user              User?             @relation(fields: [userId], references: [id])
+  userId            String?
+  institution       Institution       @relation(fields: [institutionId], references: [id])
+  institutionId     String
+  department        Department?       @relation(fields: [departmentId], references: [id])
+  departmentId      String?
+  fund              Fund?             @relation(fields: [fundId], references: [id])
+  fundId            String?
+  donation          Donation?         @relation(fields: [donationId], references: [id])
+  donationId        String?
+  
+  // Audit and compliance
+  auditLogs         AuditLog[]
+  
+  @@map("transactions")
+}
+
+// Budget Allocation
+model BudgetAllocation {
+  id              String      @id @default(cuid())
+  name            String
+  description     String?
+  allocatedAmount Decimal     @db.Decimal(15,2)
+  spentAmount     Decimal     @db.Decimal(15,2) @default(0)
+  remainingAmount Decimal     @db.Decimal(15,2)
+  fiscalYear      String
+  quarter         String?
+  category        BudgetCategory
+  status          BudgetStatus @default(ACTIVE)
+  startDate       DateTime
+  endDate         DateTime
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  
+  // Relationships
+  institution     Institution @relation(fields: [institutionId], references: [id])
+  institutionId   String
+  department      Department? @relation(fields: [departmentId], references: [id])
+  departmentId    String?
+  
+  @@map("budget_allocations")
+}
+
+// Audit Logs for compliance
+model AuditLog {
+  id              String      @id @default(cuid())
+  action          AuditAction
+  entityType      String      // Type of entity affected
+  entityId        String      // ID of the affected entity
+  oldValues       Json?       // Previous values
+  newValues       Json?       // New values
+  ipAddress       String?
+  userAgent       String?
+  metadata        Json?       // Additional audit information
+  timestamp       DateTime    @default(now())
+  
+  // Relationships
+  user            User?       @relation(fields: [userId], references: [id])
+  userId          String?
+  transaction     Transaction? @relation(fields: [transactionId], references: [id])
+  transactionId   String?
+  
+  @@map("audit_logs")
+}
+
+// Notifications
+model Notification {
+  id          String           @id @default(cuid())
+  title       String
+  message     String
+  type        NotificationType
+  priority    Priority         @default(MEDIUM)
+  read        Boolean          @default(false)
+  data        Json?            // Additional notification data
+  createdAt   DateTime         @default(now())
+  readAt      DateTime?
+  
+  // Relationships
+  user        User             @relation(fields: [userId], references: [id])
+  userId      String
+  
+  @@map("notifications")
+}
+
+// Enums
+enum UserRole {
+  DONOR
+  COLLEGE_ADMIN
+  STUDENT
+  DEPARTMENT
+  COMMITTEE
+  CONTRACTOR
+  VENDOR
+  SUPER_ADMIN
+  AUDITOR
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  BLOCKED
+}
+
+enum KYCStatus {
+  PENDING
+  IN_PROGRESS
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum InstitutionType {
+  UNIVERSITY
+  COLLEGE
+  SCHOOL
+  RESEARCH_INSTITUTE
+  TECHNICAL_INSTITUTE
+  MEDICAL_COLLEGE
+  ENGINEERING_COLLEGE
+  ARTS_COLLEGE
+  COMMERCE_COLLEGE
+}
+
+enum InstitutionStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum VerificationStatus {
+  PENDING
+  IN_PROGRESS
+  VERIFIED
+  REJECTED
+}
+
+enum DepartmentStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum FundPurpose {
+  INFRASTRUCTURE
+  SCHOLARSHIP
+  RESEARCH
+  EQUIPMENT
+  SPORTS
+  CULTURAL
+  LIBRARY
+  LABORATORY
+  HOSTEL
+  CANTEEN
+  TRANSPORT
+  EMERGENCY
+  GENERAL
+}
+
+enum FundStatus {
+  ACTIVE
+  COMPLETED
+  PAUSED
+  CANCELLED
+}
+
+enum FundVisibility {
+  PUBLIC
+  PRIVATE
+  RESTRICTED
+}
+
+enum MilestoneStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  DELAYED
+}
+
+enum PaymentMethod {
+  UPI
+  NET_BANKING
+  DEBIT_CARD
+  CREDIT_CARD
+  BANK_TRANSFER
+  WALLET
+  CASH
+  CHEQUE
+}
+
+enum DonationStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+  REFUNDED
+}
+
+enum TransactionType {
+  DONATION
+  EXPENSE
+  TRANSFER
+  REFUND
+  ADJUSTMENT
+  INTEREST
+  FEE
+}
+
+enum TransactionStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+  REVERSED
+}
+
+enum TransactionCategory {
+  ACADEMIC
+  INFRASTRUCTURE
+  RESEARCH
+  SPORTS
+  CULTURAL
+  ADMINISTRATIVE
+  MAINTENANCE
+  UTILITIES
+  SALARY
+  EQUIPMENT
+  LIBRARY
+  HOSTEL
+  TRANSPORT
+  OTHER
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  ESCALATED
+}
+
+enum BudgetCategory {
+  CAPITAL
+  OPERATIONAL
+  RESEARCH
+  INFRASTRUCTURE
+  HUMAN_RESOURCES
+  TECHNOLOGY
+  MAINTENANCE
+}
+
+enum BudgetStatus {
+  ACTIVE
+  COMPLETED
+  EXCEEDED
+  FROZEN
+}
+
+enum AuditAction {
+  CREATE
+  READ
+  UPDATE
+  DELETE
+  LOGIN
+  LOGOUT
+  APPROVE
+  REJECT
+  TRANSFER
+  PAYMENT
+}
+
+enum NotificationType {
+  DONATION_RECEIVED
+  TRANSACTION_COMPLETED
+  FUND_MILESTONE
+  APPROVAL_REQUIRED
+  KYC_UPDATE
+  SYSTEM_ALERT
+  REMINDER
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+// === NEW MODELS FOR ENHANCED FEATURES ===
+
+// Donation Campaigns
+model Campaign {
+  id              String        @id @default(cuid())
+  title           String
+  description     String
+  targetAmount    Decimal       @db.Decimal(15,2)
+  raisedAmount    Decimal       @db.Decimal(15,2) @default(0)
+  category        CampaignCategory
+  urgency         CampaignUrgency @default(MEDIUM)
+  startDate       DateTime      @default(now())
+  endDate         DateTime
+  status          CampaignStatus @default(ACTIVE)
+  visibility      Boolean       @default(true)
+  studentsImpacted Int          @default(0)
+  images          String[]      // Array of image URLs
+  tags            String[]      // Campaign tags
+  metadata        Json?         // Additional campaign data
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  
+  // Relationships
+  institution     Institution   @relation(fields: [institutionId], references: [id])
+  institutionId   String
+  department      Department?   @relation(fields: [departmentId], references: [id])
+  departmentId    String?
+  fund            Fund?         @relation(fields: [fundId], references: [id])
+  fundId          String?
+  
+  donations       Donation[]
+  updates         CampaignUpdate[]
+  scholarshipApplications ScholarshipApplication[]
+  
+  @@map("campaigns")
+}
+
+// Campaign updates for transparency
+model CampaignUpdate {
+  id          String    @id @default(cuid())
+  title       String
+  message     String
+  updateType  UpdateType @default(PROGRESS)
+  amount      Decimal?  @db.Decimal(15,2)
+  images      String[]  // Update images
+  createdAt   DateTime  @default(now())
+  
+  campaign    Campaign  @relation(fields: [campaignId], references: [id])
+  campaignId  String
+  
+  @@map("campaign_updates")
+}
+
+// Scholarship Applications
+model ScholarshipApplication {
+  id                String              @id @default(cuid())
+  applicationNumber String              @unique
+  scholarshipType   ScholarshipType
+  requestedAmount   Decimal             @db.Decimal(15,2)
+  purpose           String
+  description       String
+  duration          Int                 // Duration in months
+  category          FundCategory
+  academicYear      String
+  cgpa              Decimal             @db.Decimal(4,2)
+  familyIncome      Decimal             @db.Decimal(15,2)
+  socialCategory    SocialCategory      @default(GENERAL)
+  status            ApplicationStatus   @default(SUBMITTED)
+  priority          Priority            @default(MEDIUM)
+  submittedAt       DateTime            @default(now())
+  reviewedAt        DateTime?
+  approvedAt        DateTime?
+  rejectedAt        DateTime?
+  disbursedAt       DateTime?
+  reviewComments    String?
+  rejectionReason   String?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  
+  // Relationships
+  student           User                @relation("StudentApplications", fields: [studentId], references: [id])
+  studentId         String
+  institution       Institution         @relation(fields: [institutionId], references: [id])
+  institutionId     String
+  department        Department?         @relation(fields: [departmentId], references: [id])
+  departmentId      String?
+  campaign          Campaign?           @relation(fields: [campaignId], references: [id])
+  campaignId        String?
+  
+  documents         ApplicationDocument[]
+  approvals         ApplicationApproval[]
+  disbursements     ApplicationDisbursement[]
+  
+  @@map("scholarship_applications")
+}
+
+// Application documents
+model ApplicationDocument {
+  id            String              @id @default(cuid())
+  fileName      String
+  originalName  String
+  fileType      String
+  fileSize      Int
+  documentType  DocumentType
+  url           String
+  uploadedAt    DateTime            @default(now())
+  verified      Boolean             @default(false)
+  verifiedAt    DateTime?
+  verifiedBy    String?
+  
+  application   ScholarshipApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  applicationId String
+  
+  @@map("application_documents")
+}
+
+// Application approval workflow
+model ApplicationApproval {
+  id              String              @id @default(cuid())
+  approverRole    UserRole
+  status          ApprovalStatus      @default(PENDING)
+  comments        String?
+  approvedAt      DateTime?
+  createdAt       DateTime            @default(now())
+  
+  application     ScholarshipApplication @relation(fields: [applicationId], references: [id])
+  applicationId   String
+  approver        User?               @relation("ApplicationApprovals", fields: [approverId], references: [id])
+  approverId      String?
+  
+  @@map("application_approvals")
+}
+
+// Fund disbursement records
+model ApplicationDisbursement {
+  id              String              @id @default(cuid())
+  amount          Decimal             @db.Decimal(15,2)
+  disbursementDate DateTime
+  transactionId   String?
+  paymentMethod   PaymentMethod
+  bankDetails     Json                // Encrypted bank details
+  status          DisbursementStatus  @default(PENDING)
+  processedAt     DateTime?
+  failureReason   String?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  
+  application     ScholarshipApplication @relation(fields: [applicationId], references: [id])
+  applicationId   String
+  processedBy     User?               @relation("ProcessedDisbursements", fields: [processedById], references: [id])
+  processedById   String?
+  
+  @@map("application_disbursements")
+}
+
+// File uploads system
+model FileUpload {
+  id          String      @id @default(cuid())
+  fileName    String
+  originalName String
+  fileType    String
+  fileSize    Int
+  url         String
+  category    FileCategory
+  entityType  String      // Type of entity this file belongs to
+  entityId    String      // ID of the entity
+  uploadedBy  String
+  uploadedAt  DateTime    @default(now())
+  metadata    Json?       // Additional file metadata
+  
+  uploader    User        @relation("UploadedFiles", fields: [uploadedBy], references: [id])
+  
+  @@map("file_uploads")
+}
+
+// Email tracking
+model EmailLog {
+  id          String      @id @default(cuid())
+  to          String[]
+  cc          String[]    @default([])
+  bcc         String[]    @default([])
+  subject     String
+  template    String?
+  status      EmailStatus @default(PENDING)
+  sentAt      DateTime?
+  failedAt    DateTime?
+  errorMessage String?
+  metadata    Json?       // Email metadata
+  createdAt   DateTime    @default(now())
+  
+  @@map("email_logs")
+}
+
+// === NEW ENUMS ===
+
+enum CampaignCategory {
+  INFRASTRUCTURE
+  SCHOLARSHIPS
+  RESEARCH
+  EMERGENCY
+  SPORTS
+  CULTURAL
+  LIBRARY
+  EQUIPMENT
+}
+
+enum CampaignUrgency {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum CampaignStatus {
+  DRAFT
+  ACTIVE
+  COMPLETED
+  PAUSED
+  CANCELLED
+}
+
+enum UpdateType {
+  PROGRESS
+  MILESTONE
+  COMPLETION
+  ANNOUNCEMENT
+  ISSUE
+}
+
+enum ScholarshipType {
+  MERIT
+  NEED
+  PROJECT
+  RESEARCH
+  SPORTS
+  CULTURAL
+  SPECIAL
+}
+
+enum FundCategory {
+  TUITION
+  BOOKS
+  EQUIPMENT
+  LIVING
+  TRANSPORT
+  RESEARCH
+  PROJECT
+}
+
+enum SocialCategory {
+  GENERAL
+  OBC
+  SC
+  ST
+  EWS
+  PWD
+}
+
+enum ApplicationStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  DEPARTMENT_APPROVED
+  COLLEGE_APPROVED
+  APPROVED
+  REJECTED
+  DISBURSED
+  COMPLETED
+  CANCELLED
+}
+
+enum DocumentType {
+  MARKSHEET
+  INCOME_CERTIFICATE
+  IDENTITY_PROOF
+  ADDRESS_PROOF
+  BANK_DETAILS
+  RECOMMENDATION_LETTER
+  PROJECT_PROPOSAL
+  RESEARCH_PROPOSAL
+  OTHER
+}
+
+enum DisbursementStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum FileCategory {
+  DOCUMENT
+  IMAGE
+  VIDEO
+  AUDIO
+  CERTIFICATE
+  REPORT
+  PROPOSAL
+  OTHER
+}
+
+enum EmailStatus {
+  PENDING
+  SENDING
+  SENT
+  FAILED
+  BOUNCED
+}
